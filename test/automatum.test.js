@@ -18,7 +18,7 @@ function executeContext(params, request, credentials = { apiUrl: 'https://api.te
 	return {
 		calls,
 		getInputData: () => [{ json: {} }],
-		getNodeParameter: (name) => params[name],
+		getNodeParameter: (name, _i, fallback) => (name in params ? params[name] : fallback),
 		getCredentials: async () => credentials,
 		getNode: () => ({ name: 'Automatum', type: 'automatum', typeVersion: 1, parameters: {} }),
 		continueOnFail: () => false,
@@ -75,26 +75,92 @@ describe('Automatum node', () => {
 		assert.equal(ctx.calls[0].url, 'https://api.test/api/v1/entitlements');
 	});
 
-	test('Submit metering sends one usage row with whole units', async () => {
+	test('Submit metering sends the vendor, decimal Azure units and the idempotency key', async () => {
 		const ctx = executeContext(
 			{
 				resource: 'metering',
 				operation: 'submit',
 				customerId: 'cus_1',
+				marketplace: 'azure',
+				planId: 'plan_pro',
 				dimension: 'api_calls',
-				units: 42.7,
-				meteringFields: { reportingDate: '2026-12-09T10:00:00.000Z' },
+				units: 42.5,
+				meteringFields: { reportingDate: '2026-12-09T10:00:00.000Z', incrementId: 'use_1' },
 			},
 			() => ({ success: true, data: { id: 'met_1' } }),
 		);
 		await new Automatum().execute.call(ctx);
 		assert.deepEqual(ctx.calls[0].body, {
+			vendor: 'azure',
+			incrementId: 'use_1',
 			details: {
 				customer: { id: 'cus_1' },
 				reportingDate: '2026-12-09T10:00:00.000Z',
-				usages: [{ apiKey: 'api_calls', units: 42 }],
+				usages: [{ apiKey: 'api_calls', units: 42.5, planId: 'plan_pro' }],
 			},
 		});
+	});
+
+	test('Submit metering rejects fractional AWS units without calling the API', async () => {
+		const ctx = executeContext(
+			{ resource: 'metering', operation: 'submit', customerId: 'c', marketplace: 'aws', dimension: 'd', units: 1.5, meteringFields: {} },
+			() => ({ success: true, data: {} }),
+		);
+		await assert.rejects(new Automatum().execute.call(ctx), /whole number/);
+		assert.equal(ctx.calls.length, 0);
+	});
+
+	test('Submit metering defaults to AWS for nodes saved without a Marketplace', async () => {
+		const ctx = executeContext(
+			{ resource: 'metering', operation: 'submit', customerId: 'c', dimension: 'd', units: 2, meteringFields: { licenseArn: 'arn:x' } },
+			() => ({ success: true, data: {} }),
+		);
+		await new Automatum().execute.call(ctx);
+		assert.equal(ctx.calls[0].body.vendor, 'aws');
+		assert.equal(ctx.calls[0].body.details.licenseArn, 'arn:x');
+	});
+
+	test('Submit metering rejects negative units, an empty Azure plan, and drops the ARN for Azure', async () => {
+		const base = { resource: 'metering', operation: 'submit', customerId: 'c', dimension: 'd', meteringFields: { licenseArn: 'arn:x' } };
+		const reply = () => ({ success: true, data: {} });
+		await assert.rejects(new Automatum().execute.call(executeContext({ ...base, marketplace: 'azure', planId: 'p', units: -1 }, reply)), /0 or more/);
+		await assert.rejects(new Automatum().execute.call(executeContext({ ...base, marketplace: 'azure', planId: '  ', units: 1 }, reply)), /Plan ID/);
+		const ok = executeContext({ ...base, marketplace: 'azure', planId: 'p', units: 1 }, reply);
+		await new Automatum().execute.call(ok);
+		assert.equal(ok.calls[0].body.details.licenseArn, undefined);
+	});
+
+	test('Submit metering needs a usage time with an idempotency key', async () => {
+		const ctx = executeContext(
+			{ resource: 'metering', operation: 'submit', customerId: 'c', marketplace: 'aws', dimension: 'd', units: 1, meteringFields: { incrementId: 'k' } },
+			() => ({ success: true, data: {} }),
+		);
+		await assert.rejects(new Automatum().execute.call(ctx), /Usage Time/);
+		assert.equal(ctx.calls.length, 0);
+	});
+
+	test('a token error with a top-level httpCode reads as invalid credentials', async () => {
+		const helper = { helpers: { httpRequest: async () => { const e = new Error('Bad'); e.httpCode = '401'; throw e; } } };
+		await assert.rejects(
+			new AutomatumApi().preAuthentication.call(helper, { apiUrl: 'https://api.test', clientId: 'c', clientSecret: 's' }),
+			/not valid/,
+		);
+	});
+
+	test('a failed token exchange does not leak the client secret', async () => {
+		const helper = {
+			helpers: {
+				httpRequest: async (options) => {
+					const error = new Error(`Request failed: ${JSON.stringify(options.body)}`);
+					error.response = { status: 401 };
+					throw error;
+				},
+			},
+		};
+		await assert.rejects(
+			new AutomatumApi().preAuthentication.call(helper, { apiUrl: 'https://api.test', clientId: 'cid', clientSecret: 'TOPSECRET' }),
+			(error) => /not valid/.test(error.message) && !error.message.includes('TOPSECRET'),
+		);
 	});
 
 	test('Find matches email without case', async () => {
