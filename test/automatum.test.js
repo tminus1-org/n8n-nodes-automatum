@@ -130,6 +130,20 @@ describe('Automatum node', () => {
 		assert.equal(ok.calls[0].body.details.licenseArn, undefined);
 	});
 
+	test('Submit metering keeps a numeric 0 idempotency key and rejects a null Azure plan', async () => {
+		const reply = () => ({ success: true, data: {} });
+		const keyed = executeContext(
+			{ resource: 'metering', operation: 'submit', customerId: 'c', marketplace: 'aws', dimension: 'd', units: 1, meteringFields: { incrementId: 0, reportingDate: '2026-12-09T10:00:00.000Z' } },
+			reply,
+		);
+		await new Automatum().execute.call(keyed);
+		assert.equal(keyed.calls[0].body.incrementId, '0');
+		await assert.rejects(
+			new Automatum().execute.call(executeContext({ resource: 'metering', operation: 'submit', customerId: 'c', marketplace: 'azure', planId: null, dimension: 'd', units: 1, meteringFields: {} }, reply)),
+			/Plan ID/,
+		);
+	});
+
 	test('Submit metering needs a usage time with an idempotency key', async () => {
 		const ctx = executeContext(
 			{ resource: 'metering', operation: 'submit', customerId: 'c', marketplace: 'aws', dimension: 'd', units: 1, meteringFields: { incrementId: 'k' } },

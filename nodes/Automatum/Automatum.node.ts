@@ -417,6 +417,12 @@ export class Automatum implements INodeType {
 					})) as IDataObject;
 				} else if (resource === 'metering' && operation === 'submit') {
 					const extra = this.getNodeParameter('meteringFields', i) as IDataObject;
+					// An expression can return a number (even 0); treat any non-empty value as a key.
+					const rawKey = extra.incrementId;
+					const incrementId =
+						rawKey === undefined || rawKey === null || String(rawKey).trim() === ''
+							? undefined
+							: String(rawKey).trim();
 					// Nodes saved before the Marketplace field existed are AWS.
 					const marketplace = this.getNodeParameter('marketplace', i, 'aws') as string;
 					const units = this.getNodeParameter('units', i) as number;
@@ -433,15 +439,16 @@ export class Automatum implements INodeType {
 						);
 					}
 					// The API keys usage by UTC hour, so a retry with the same key must keep the same time.
-					if (extra.incrementId && !extra.reportingDate) {
+					if (incrementId && !extra.reportingDate) {
 						throw new NodeOperationError(
 							this.getNode(),
 							'Set Usage Time when you use an Idempotency Key, so retries land in the same hour.',
 							{ itemIndex: i },
 						);
 					}
+					const rawPlanId = marketplace === 'azure' ? this.getNodeParameter('planId', i, '') : undefined;
 					const planId =
-						marketplace === 'azure' ? String(this.getNodeParameter('planId', i, '')).trim() : undefined;
+						rawPlanId === undefined || rawPlanId === null ? undefined : String(rawPlanId).trim();
 					if (marketplace === 'azure' && !planId) {
 						throw new NodeOperationError(this.getNode(), 'Azure Marketplace needs the Azure Plan ID.', {
 							itemIndex: i,
@@ -453,7 +460,7 @@ export class Automatum implements INodeType {
 					result = (await automatumRequest.call(this, 'POST', '/api/v1/metering', {
 						vendor: marketplace,
 						...(extra.listingId ? { listingId: extra.listingId } : {}),
-						...(extra.incrementId ? { incrementId: extra.incrementId } : {}),
+						...(incrementId ? { incrementId } : {}),
 						details: {
 							customer: { id: this.getNodeParameter('customerId', i) },
 							reportingDate,
