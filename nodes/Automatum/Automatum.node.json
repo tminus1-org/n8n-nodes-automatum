@@ -1,0 +1,18 @@
+{
+	"node": "n8n-nodes-automatum.automatum",
+	"nodeVersion": "1.0",
+	"codexVersion": "1.0",
+	"categories": ["Sales"],
+	"resources": {
+		"credentialDocumentation": [
+			{
+				"url": "https://docs.automatum.io/api/overview"
+			}
+		],
+		"primaryDocumentation": [
+			{
+				"url": "https://docs.automatum.io/api/overview"
+			}
+		]
+	}
+}

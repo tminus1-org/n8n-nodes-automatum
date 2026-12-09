@@ -1,0 +1,42 @@
+# Publishes this package to npm with a provenance statement when a tag like v0.1.0 is pushed.
+# n8n requires GitHub Actions + provenance for verified community nodes (since 2026-05-01).
+#
+# npm authentication, one of:
+#   - Trusted publishing (preferred): npmjs.com > package n8n-nodes-automatum > Settings >
+#     Trusted Publishers > GitHub Actions; owner tminus1-org, repo n8n-nodes-automatum,
+#     workflow publish.yml. Leave the NPM_TOKEN secret unset.
+#   - Token: a granular npm token with publish rights, stored as the NPM_TOKEN repo secret.
+#
+# Release: bump version in package.json, commit, then
+#   git tag v<version> && git push origin v<version>
+
+name: Publish
+
+on:
+  push:
+    tags: ['v*.*.*']
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    permissions:
+      id-token: write
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 'lts/*'
+          registry-url: 'https://registry.npmjs.org'
+          cache: 'npm'
+      - run: npm ci
+      - name: Check the tag matches package.json
+        run: test "v$(node -p "require('./package.json').version")" = "${GITHUB_REF_NAME}"
+      - run: npm run lint
+      - run: npm test
+      - name: Publish
+        run: npm publish --provenance --access public
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+          # The package's prepublishOnly hook blocks publishing unless this is set.
+          RELEASE_MODE: 'true'
