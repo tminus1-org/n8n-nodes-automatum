@@ -275,6 +275,19 @@ export class Automatum implements INodeType {
 					'Choose from the list, or specify an ID using an <a href="https://docs.n8n.io/code/expressions/">expression</a>',
 			},
 			{
+				displayName: 'Marketplace',
+				name: 'marketplace',
+				type: 'options',
+				required: true,
+				displayOptions: show('metering', ['submit']),
+				options: [
+					{ name: 'AWS Marketplace', value: 'aws' },
+					{ name: 'Azure Marketplace', value: 'azure' },
+				],
+				default: 'aws',
+				description: 'Where the customer bought the product',
+			},
+			{
 				displayName: 'Dimension',
 				name: 'dimension',
 				type: 'string',
@@ -285,13 +298,23 @@ export class Automatum implements INodeType {
 				description: 'The pricing dimension key from your marketplace listing',
 			},
 			{
+				displayName: 'Azure Plan ID',
+				name: 'planId',
+				type: 'string',
+				required: true,
+				displayOptions: { show: { resource: ['metering'], operation: ['submit'], marketplace: ['azure'] } },
+				default: '',
+				description: 'The plan ID of the Azure offer the customer bought',
+			},
+			{
 				displayName: 'Units',
 				name: 'units',
 				type: 'number',
 				required: true,
-				typeOptions: { minValue: 0, numberPrecision: 0 },
+				typeOptions: { minValue: 0 },
 				displayOptions: show('metering', ['submit']),
 				default: 1,
+				description: 'AWS needs a whole number. Azure accepts decimals.',
 			},
 			{
 				displayName: 'Additional Fields',
@@ -302,11 +325,19 @@ export class Automatum implements INodeType {
 				default: {},
 				options: [
 					{
+						displayName: 'Idempotency Key',
+						name: 'incrementId',
+						type: 'string',
+						default: '',
+						description:
+							'A unique ID for this usage, for example your own event ID. If the same key is sent again, Automatum does not count the units twice. Needs Usage Time.',
+					},
+					{
 						displayName: 'License ARN',
 						name: 'licenseArn',
 						type: 'string',
 						default: '',
-						description: 'Use it when the customer has more than one active agreement',
+						description: 'AWS only. Use it when the customer has more than one active agreement.',
 					},
 					{
 						displayName: 'Listing ID',
@@ -386,21 +417,61 @@ export class Automatum implements INodeType {
 					})) as IDataObject;
 				} else if (resource === 'metering' && operation === 'submit') {
 					const extra = this.getNodeParameter('meteringFields', i) as IDataObject;
+					// An expression can return a number (even 0); treat any non-empty value as a key.
+					const rawKey = extra.incrementId;
+					const incrementId =
+						rawKey === undefined || rawKey === null || String(rawKey).trim() === ''
+							? undefined
+							: String(rawKey).trim();
+					// Nodes saved before the Marketplace field existed are AWS.
+					const marketplace = this.getNodeParameter('marketplace', i, 'aws') as string;
+					const units = this.getNodeParameter('units', i) as number;
+					if (typeof units !== 'number' || !Number.isFinite(units) || units < 0) {
+						throw new NodeOperationError(this.getNode(), 'Units must be a number of 0 or more.', {
+							itemIndex: i,
+						});
+					}
+					if (marketplace === 'aws' && !Number.isInteger(units)) {
+						throw new NodeOperationError(
+							this.getNode(),
+							'AWS Marketplace needs a whole number of units.',
+							{ itemIndex: i },
+						);
+					}
+					// The API keys usage by UTC hour, so a retry with the same key must keep the same time.
+					if (incrementId && !extra.reportingDate) {
+						throw new NodeOperationError(
+							this.getNode(),
+							'Set Usage Time when you use an Idempotency Key, so retries land in the same hour.',
+							{ itemIndex: i },
+						);
+					}
+					const rawPlanId = marketplace === 'azure' ? this.getNodeParameter('planId', i, '') : undefined;
+					const planId =
+						rawPlanId === undefined || rawPlanId === null ? undefined : String(rawPlanId).trim();
+					if (marketplace === 'azure' && !planId) {
+						throw new NodeOperationError(this.getNode(), 'Azure Marketplace needs the Azure Plan ID.', {
+							itemIndex: i,
+						});
+					}
 					const reportingDate = extra.reportingDate
 						? new Date(extra.reportingDate as string).toISOString()
 						: new Date().toISOString();
 					result = (await automatumRequest.call(this, 'POST', '/api/v1/metering', {
+						vendor: marketplace,
 						...(extra.listingId ? { listingId: extra.listingId } : {}),
+						...(incrementId ? { incrementId } : {}),
 						details: {
 							customer: { id: this.getNodeParameter('customerId', i) },
 							reportingDate,
 							usages: [
 								{
 									apiKey: this.getNodeParameter('dimension', i),
-									units: Math.trunc(this.getNodeParameter('units', i) as number),
+									units,
+									...(planId ? { planId } : {}),
 								},
 							],
-							...(extra.licenseArn ? { licenseArn: extra.licenseArn } : {}),
+							...(marketplace === 'aws' && extra.licenseArn ? { licenseArn: extra.licenseArn } : {}),
 						},
 					})) as IDataObject;
 				} else {
