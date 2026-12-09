@@ -1,6 +1,6 @@
 {
   "name": "n8n-nodes-automatum",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "n8n nodes for Automatum: cloud marketplace subscriptions, private offers, customers and usage metering on AWS, Azure and Google Cloud",
   "license": "MIT",
   "homepage": "https://www.automatum.io",
