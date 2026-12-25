@@ -50,7 +50,10 @@ describe('credentials', () => {
 		assert.deepEqual(result, { accessToken: 'at_1' });
 		assert.equal(sent.url, 'https://api.test/oauth/token');
 		assert.equal(sent.body.grant_type, 'client_credentials');
-		assert.ok(sent.body.scope.split(' ').includes('write:metering'));
+		const scopes = sent.body.scope.split(' ');
+		for (const scope of ['write:metering', 'read:webhooks', 'write:webhooks']) {
+			assert.ok(scopes.includes(scope), scope);
+		}
 	});
 });
 
