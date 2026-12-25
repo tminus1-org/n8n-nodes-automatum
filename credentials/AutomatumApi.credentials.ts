@@ -17,6 +17,8 @@ const SCOPES = [
 	'write:metering',
 	'read:private-offers',
 	'write:private-offers',
+	'read:webhooks',
+	'write:webhooks',
 ].join(' ');
 
 export class AutomatumApi implements ICredentialType {
